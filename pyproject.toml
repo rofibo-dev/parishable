@@ -1,0 +1,23 @@
+[project]
+name = "parishable"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "kraken>=7.1",
+    "pillow>=13.0.0",
+    "requests>=2.34.2",
+    "torch<2.14.1",
+    "torchvision>=0.29.1",
+]
+
+# CUDA 12.6 builds of torch: the default (CUDA 13) wheels dropped Maxwell GPUs (GTX 970, sm_52).
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
+torchvision = { index = "pytorch-cu126" }

@@ -1,0 +1,55 @@
+services:
+  laypa:
+    image: loghi/docker.laypa:2.3.2
+    command: python api/gunicorn_app.py
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    ports:
+      - "5000:5000"
+    environment:
+      LAYPA_MODEL_BASE_PATH: /models
+      LAYPA_OUTPUT_BASE_PATH: /output
+      LAYPA_MAX_QUEUE_SIZE: 128
+      LAYPA_LEDGER_SIZE: 1000
+      GUNICORN_RUN_HOST: 0.0.0.0:5000
+      GUNICORN_WORKERS: 1
+      GUNICORN_THREADS: 1
+      GUNICORN_ACCESSLOG: "-"
+    volumes:
+      - ./models:/models:ro   # models/<name>/config.yaml + *.pth
+      - ./output:/output      # Laypa writes results here
+    shm_size: 2gb
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # One-shot Java tools (not a server). Started by detect_lines.py via
+  # `docker compose run`; the profile keeps `docker compose up` from starting it.
+  tooling:
+    image: loghi/docker.loghi-tooling:2.3.2
+    profiles: [tools]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    volumes:
+      - ./output:/output
+
+  # Text recognition (TensorFlow). One-shot like `tooling`; started by detect_lines.py.
+  htr:
+    image: loghi/docker.htr:2.3.2
+    profiles: [tools]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    environment:
+      TF_USE_LEGACY_KERAS: "0"
+    volumes:
+      - ./output:/output
+      - ./models:/models
+    shm_size: 10gb
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

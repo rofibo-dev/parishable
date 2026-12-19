@@ -1,0 +1,105 @@
+# Local eScriptorium for correcting PAGE-XML ground truth (see ../TRAINING.md).
+# Trimmed from https://gitlab.com/scripta/escriptorium/-/blob/develop/docker-compose.yml:
+# prebuilt images only, no mail / flower, bound to localhost, CPU only
+# (the image's torch does not support the GTX 970; train on the host with ketos).
+#
+#   cd escriptorium && docker compose up -d
+#   open http://localhost:8080   (admin user and password: variables.env)
+
+name: escriptorium
+
+x-app: &app
+  image: registry.gitlab.com/scripta/escriptorium:latest
+  env_file: variables.env
+  volumes:
+    - static:/usr/src/app/static
+    - media:/usr/src/app/media
+  restart: unless-stopped
+
+services:
+  web:
+    <<: *app
+    command: uwsgi --ini /usr/src/app/uwsgi.ini
+    environment:
+      - DJANGO_MIGRATE_ON_START=true   # only web migrates the database
+    depends_on: [db, redis]
+    healthcheck:
+      # the :latest image has neither curl nor a /health route; the login page needs DB + app
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/login/', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+
+  channelserver:
+    <<: *app
+    command: daphne --bind 0.0.0.0 --port 5000 -v 1 escriptorium.asgi:application
+    depends_on: [redis]
+
+  db:
+    image: docker.io/library/postgres:15
+    env_file: variables.env
+    volumes:
+      - postgres:/var/lib/postgresql/data/
+    restart: unless-stopped
+
+  redis:
+    image: docker.io/redis:alpine
+    restart: unless-stopped
+
+  nginx:
+    image: registry.gitlab.com/scripta/escriptorium/nginx:latest
+    environment:
+      - SERVERNAME=localhost
+    depends_on: [web, channelserver]
+    volumes:
+      - static:/usr/src/app/static
+      - media:/usr/src/app/media
+    ports:
+      - "127.0.0.1:8080:80"
+      - "100.117.145.103:8080:80"
+      - "192.168.1.118:8080:80"
+    restart: unless-stopped
+    healthcheck:
+      # end to end: nginx serving, and django reachable through it
+      test: ["CMD", "curl", "-fs", "-o", "/dev/null", "http://localhost/login/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # Imports/exports, thumbnails etc.
+  celery-main:
+    <<: *app
+    environment:
+      - OMP_NUM_THREADS=1
+    command: celery -A escriptorium worker -l INFO -E -Ofair --prefetch-multiplier 1 -Q default -c 2 --max-tasks-per-child=10
+
+  # Interactive editing tasks (e.g. recalculating line masks after moving a baseline).
+  celery-live:
+    <<: *app
+    command: celery -A escriptorium worker -l INFO -E -Ofair --prefetch-multiplier 1 -Q live -c 2 --max-tasks-per-child=10
+
+  celery-low-priority:
+    <<: *app
+    command: celery -A escriptorium worker -l INFO -E -Ofair --prefetch-multiplier 1 -Q low-priority -c 1 --max-tasks-per-child=10
+
+  # Segmentation / transcription / training inside eScriptorium (CPU).
+  celery-gpu:
+    <<: *app
+    environment:
+      - KRAKEN_TRAINING_DEVICE=cpu
+    command: celery -A escriptorium worker -l INFO -E -Ofair --prefetch-multiplier 1 -Q gpu -c 1 --max-tasks-per-child=1
+    shm_size: 3gb
+
+  celery-intensive-inference:
+    <<: *app
+    environment:
+      - KRAKEN_INFERENCE_DEVICE=cpu
+    command: celery -A escriptorium worker -l INFO -E -Ofair --prefetch-multiplier 1 -Q intensive-inference -c 1 --max-tasks-per-child=1
+    shm_size: 3gb
+
+volumes:
+  static:
+  media:
+  postgres:
